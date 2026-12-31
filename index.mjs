@@ -329,6 +329,7 @@ export default ({ webProvider, buildCookieHeader }) =>
   webProvider({
     id: 'flowmusic',
     webUrl: WEB_URL,
+    googleIdentity: true,
     accountInfoNote: '订阅信息来自 Flow Music。未返回套餐到期日时请在产品内核对。',
     async readAccountInfo(ctx, { profileId, session }) {
       const token = await ensureFreshToken(ctx, profileId, session, () => {});
