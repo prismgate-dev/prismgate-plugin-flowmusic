@@ -325,6 +325,18 @@ function mapPublicNameToIds(publicName) {
   return slug ? [slug] : [];
 }
 
+function rateLimited() {
+  return {
+    status: 429, retryable: true, cooldownScope: 'model', retryAfterMs: 180000,
+    body: { code: 'RATE_LIMITED', retryable: true, error: 'Flow Music 当前账号触发频率或配额限制，将自动切换其他可用账号' },
+  };
+}
+
+function isThrottle(status, detail) {
+  return !/billing|insufficient_quota|quota_exhausted/i.test(detail) &&
+    (status === 429 || /QUOTA[ _-]EXCEEDED|RATE[ _-]?LIMIT|RESOURCE_EXHAUSTED|TOO MANY REQUESTS|配额受限|限流/i.test(detail));
+}
+
 export default ({ webProvider, buildCookieHeader }) =>
   webProvider({
     id: 'flowmusic',
@@ -520,6 +532,13 @@ export default ({ webProvider, buildCookieHeader }) =>
       }
       if (!convResp.ok) {
         const errText = await Promise.resolve(convResp.text()).catch(() => '');
+        let rejection;
+        try { rejection = JSON.parse(errText); } catch { /* 非 JSON 错误 */ }
+        const ids = collectIds(rejection);
+        if (findJobId(rejection) || ids.opIds.size || ids.clipIds.size) {
+          return { status: convResp.status, retryable: false, body: { error: 'Flow Music 已返回任务标识，请确认任务状态' } };
+        }
+        if (isThrottle(convResp.status, errText)) return rateLimited();
         const snippet = String(errText || '').replace(/\s+/g, ' ').trim().slice(0, 160);
         return {
           status: convResp.status,
@@ -529,6 +548,9 @@ export default ({ webProvider, buildCookieHeader }) =>
       const convData = await Promise.resolve(convResp.json()).catch(() => ({}));
       const ids = collectIds(convData);
       const jobId = findJobId(convData);
+
+      if (!jobId && !ids.opIds.size && !ids.clipIds.size && convData?.error &&
+          isThrottle(convData.error.code, JSON.stringify(convData.error))) return rateLimited();
 
       let sseError = '';
       if (jobId && ids.opIds.size === 0 && ids.clipIds.size === 0) {

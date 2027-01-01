@@ -1,8 +1,11 @@
 {
   "name": "@prismgate/plugin-flowmusic",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "license": "MIT",
   "private": true,
+  "scripts": {
+    "test": "node --test"
+  },
   "files": [
     "prism-plugin.json",
     "README.md",
