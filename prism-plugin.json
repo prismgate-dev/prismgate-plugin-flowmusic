@@ -1,6 +1,6 @@
 {
   "id": "flowmusic",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "protocolVersion": 1,
   "name": "Flow Music",
   "family": "Google",
@@ -11,6 +11,19 @@
     "音乐任务采用异步轮询等待音轨就绪，请勿在生成中反复重复提交相同请求。"
   ],
   "accountDriver": "web",
+  "accountPrompt": {
+    "title": "添加 Google 账号",
+    "identifierLabel": "Google 邮箱（可选备注）",
+    "identifierPlaceholder": "name@gmail.com",
+    "syncLabel": "已登录，同步中…"
+  },
+  "identityMissingHint": "未识别当前 Google 邮箱",
+  "mediaHosts": [
+    "media.flowmusic.app",
+    "*.flowmusic.app",
+    "*.googleusercontent.com",
+    "storage.googleapis.com"
+  ],
   "adapter": "flowmusic",
   "capabilities": [
     "music"
