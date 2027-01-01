@@ -233,12 +233,12 @@ function hasMusicIntent(text) {
   ].some((m) => lower.includes(m));
 }
 
-function buildMusicPrompt(body) {
+function buildMusicPrompt(body, instrumental) {
   const parts = [];
   const raw = String(body?.prompt || body?.messages?.at?.(-1)?.content || '').trim();
   if (raw) parts.push(raw);
   if (typeof body?.style === 'string' && body.style.trim()) parts.push(`Style: ${body.style.trim()}`);
-  if (typeof body?.lyrics === 'string' && body.lyrics.trim()) parts.push(`Lyrics:\n${body.lyrics.trim()}`);
+  if (!instrumental && typeof body?.lyrics === 'string' && body.lyrics.trim()) parts.push(`Lyrics:\n${body.lyrics.trim()}`);
   let text = parts.join('\n\n').trim();
   if (!text) return '';
   const hasLyrics = /\[(?:verse|chorus|bridge|intro|outro|pre-chorus|主歌|副歌|导歌|桥段|前奏|尾奏)\]|lyrics?:|歌词/i.test(text);
@@ -252,7 +252,7 @@ function buildMusicPrompt(body) {
       text = hasMusicIntent(text) ? `Generate music directly: ${text}` : `Generate a music track directly: ${text}`;
     }
   }
-  return text;
+  return instrumental ? `Generate instrumental music only, without vocals.\n\n${text}` : text;
 }
 
 async function ensureFreshToken(ctx, profileId, session, saveSession, force = false) {
@@ -496,7 +496,9 @@ export default ({ webProvider, buildCookieHeader }) =>
         return { status: 200, state: 'processing', remote, body: { status: 'processing' } };
       }
 
-      const prompt = buildMusicPrompt(body);
+      const cfg = ctx.store?.read?.('plugin-config/flowmusic') || {};
+      const instrumental = body?.instrumental ?? cfg.defaultInstrumental ?? false;
+      const prompt = buildMusicPrompt(body, instrumental);
       if (!prompt) return { status: 400, body: { error: '请提供音乐提示词' } };
       const spec = MODEL_MAP[String(model || '').toLowerCase()] || MODEL_MAP.lyria;
       const convPayload = JSON.stringify({

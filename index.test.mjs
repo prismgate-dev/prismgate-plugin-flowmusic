@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import plugin from './index.mjs';
 
 const spec = plugin({ webProvider: options => options });
@@ -30,4 +31,29 @@ test('仅对未受理的音乐提交返回模型限流信号', async () => {
   assert.ok(!(await execute(429, { error: 'insufficient_quota' })).retryable);
   assert.ok(!(await execute(429, { job_id: 'job' })).retryable);
   assert.ok(!(await execute(429, {}, { task: true, remote: 'job' })).retryable);
+});
+
+test('清单声明的默认配置与执行行为一致', () => {
+  const manifest = JSON.parse(readFileSync(new URL('./prism-plugin.json', import.meta.url), 'utf8'));
+  assert.deepEqual(Object.fromEntries(manifest.configSchema.map(field => [field.key, field.default])), { defaultInstrumental: false });
+});
+
+test('纯音乐配置实际写入生成提示词，显式 false 保留歌词', async () => {
+  const provider = plugin({ webProvider: options => options, buildCookieHeader: () => '' });
+  for (const [cfg, instrumental, expected] of [
+    [undefined, undefined, false], [{ defaultInstrumental: true }, undefined, true],
+    [{ defaultInstrumental: true }, false, false], [{ defaultInstrumental: false }, true, true],
+  ]) {
+    let prompt;
+    await provider.execute({
+      store: { read: key => { assert.equal(key, 'plugin-config/flowmusic'); return cfg; } },
+      webFetch: async (_pid, _url, options) => {
+        prompt = JSON.parse(options.body).parts[0].content;
+        return { status: 400, ok: false, text: () => '{}' };
+      },
+    }, { body: { prompt: 'gentle piano', lyrics: 'mock lyrics', instrumental },
+      account: { profileId: 'test', session: { access_token: 'mock' } } });
+    assert.equal(prompt.includes('instrumental music only, without vocals'), expected);
+    assert.equal(prompt.includes('mock lyrics'), !expected);
+  }
 });
