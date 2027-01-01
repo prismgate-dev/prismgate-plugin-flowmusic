@@ -38,6 +38,28 @@ test('清单声明的默认配置与执行行为一致', () => {
   assert.deepEqual(Object.fromEntries(manifest.configSchema.map(field => [field.key, field.default])), { defaultInstrumental: false });
 });
 
+test('不依赖宿主私有环境变量，缺省使用内置地址', async () => {
+  const source = readFileSync(new URL('./index.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /process\.env\.FLOWMUSIC_/);
+  assert.match(source, /https:\/\/www\.flowmusic\.app/);
+  assert.match(source, /https:\/\/sb\.flowmusic\.app/);
+});
+
+test('配置读取优先 ctx.config.get，并兼容旧 store', async () => {
+  const provider = plugin({ webProvider: options => options, buildCookieHeader: () => '' });
+  let prompt;
+  await provider.execute({
+    config: { get: () => ({ defaultInstrumental: true }) },
+    store: { read: () => ({ defaultInstrumental: false }) },
+    webFetch: async (_pid, _url, options) => {
+      prompt = JSON.parse(options.body).parts[0].content;
+      return { status: 400, ok: false, text: () => '{}' };
+    },
+  }, { body: { prompt: 'gentle piano', lyrics: 'mock lyrics' },
+    account: { profileId: 'test', session: { access_token: 'mock' } } });
+  assert.equal(prompt.includes('instrumental music only, without vocals'), true);
+});
+
 test('纯音乐配置实际写入生成提示词，显式 false 保留歌词', async () => {
   const provider = plugin({ webProvider: options => options, buildCookieHeader: () => '' });
   for (const [cfg, instrumental, expected] of [
@@ -46,7 +68,10 @@ test('纯音乐配置实际写入生成提示词，显式 false 保留歌词', a
   ]) {
     let prompt;
     await provider.execute({
-      store: { read: key => { assert.equal(key, 'plugin-config/flowmusic'); return cfg; } },
+      store: { read: key => {
+        assert.ok(['plugin-config/flowmusic', 'ext-config/flowmusic'].includes(key));
+        return key === 'plugin-config/flowmusic' ? cfg : undefined;
+      } },
       webFetch: async (_pid, _url, options) => {
         prompt = JSON.parse(options.body).parts[0].content;
         return { status: 400, ok: false, text: () => '{}' };

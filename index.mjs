@@ -7,11 +7,43 @@
  * - 按账号实时拉取 /__api/models (public_name / paid_tiers_only) 与 /__api/billing/subscription；
  * - 完整 Lyria 4 / 4-fast / 3.5 / 3-pro 模型映射、SSE 流提取 operation_id / clip_ids、异步轮询与音轨拉取。
  */
-const WEB_URL = (process.env.FLOWMUSIC_BASE_URL || 'https://www.flowmusic.app').replace(/\/+$/, '');
-const SUPABASE_URL = (process.env.FLOWMUSIC_SUPABASE_BASE_URL || 'https://sb.flowmusic.app').replace(/\/+$/, '');
-const SUPABASE_ANON_KEY =
-  process.env.FLOWMUSIC_SUPABASE_ANON_KEY ||
+const DEFAULT_WEB_URL = 'https://www.flowmusic.app';
+const DEFAULT_SUPABASE_URL = 'https://sb.flowmusic.app';
+const DEFAULT_SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImVkbmpjY3FjbWJ4ZWF4YmlkaW5yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE1NjEwNjQsImV4cCI6MjA4NzEzNzA2NH0.XCXSuL7Th1xHecfRrP0vAOFmKwJxwBqVFLu06SxtVzg';
+
+function asConfig(value) {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function pluginConfig(ctx) {
+  return asConfig(ctx?.config?.get?.())
+    || asConfig(ctx?.store?.read?.('plugin-config/flowmusic'))
+    || asConfig(ctx?.store?.read?.('ext-config/flowmusic'))
+    || {};
+}
+
+function httpsBase(value, fallback) {
+  const raw = String(value || '').trim().replace(/\/+$/, '');
+  if (!raw) return fallback;
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return fallback;
+    return url.origin + url.pathname.replace(/\/+$/, '');
+  } catch {
+    return fallback;
+  }
+}
+
+function endpoints(ctx) {
+  const cfg = pluginConfig(ctx);
+  return {
+    webUrl: httpsBase(cfg.baseUrl, DEFAULT_WEB_URL),
+    supabaseUrl: httpsBase(cfg.supabaseBaseUrl, DEFAULT_SUPABASE_URL),
+    anonKey: String(cfg.supabaseAnonKey || DEFAULT_SUPABASE_ANON_KEY).trim() || DEFAULT_SUPABASE_ANON_KEY,
+    defaultInstrumental: cfg.defaultInstrumental === true,
+  };
+}
 
 const MODEL_MAP = {
   'lyria-4': { model_name: 'producer:standard', mode: 'standard', selected_model: 'Lyria 4', ghostwriter_version: 'standard' },
@@ -264,12 +296,13 @@ async function ensureFreshToken(ctx, profileId, session, saveSession, force = fa
   }
   const refreshToken = session.refresh_token || (Array.isArray(session.cookies) ? decodeSupabaseSession(session.cookies)?.refresh_token || '' : '');
   if (!refreshToken) return currentToken;
-  const r = await httpFetch(ctx, profileId, `${SUPABASE_URL}/auth/v1/token?grant_type=refresh_token`, {
+  const { webUrl, supabaseUrl, anonKey } = endpoints(ctx);
+  const r = await httpFetch(ctx, profileId, `${supabaseUrl}/auth/v1/token?grant_type=refresh_token`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      apikey: SUPABASE_ANON_KEY,
-      Authorization: 'Bearer ' + SUPABASE_ANON_KEY,
+      apikey: anonKey,
+      Authorization: 'Bearer ' + anonKey,
       'X-Client-Info': 'supabase-ssr/0.5.2',
       'X-Supabase-Api-Version': '2024-01-01',
       'User-Agent': USER_AGENT,
@@ -296,12 +329,12 @@ async function ensureFreshToken(ctx, profileId, session, saveSession, force = fa
   // Best-effort Google One 订阅权益同步（与 FlowMusic2API saveAndResolveFlowBearer 一致）
   if (providerToken) {
     void Promise.resolve(
-      httpFetch(ctx, profileId, `${WEB_URL}/__api/auth/google/save`, {
+      httpFetch(ctx, profileId, `${webUrl}/__api/auth/google/save`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Origin: WEB_URL,
-          Referer: WEB_URL + '/',
+          Origin: webUrl,
+          Referer: webUrl + '/',
           'User-Agent': USER_AGENT,
         },
         body: JSON.stringify({
@@ -340,13 +373,13 @@ function isThrottle(status, detail) {
 export default ({ webProvider, buildCookieHeader }) =>
   webProvider({
     id: 'flowmusic',
-    webUrl: WEB_URL,
+    webUrl: DEFAULT_WEB_URL,
     googleIdentity: true,
     accountInfoNote: '订阅信息来自 Flow Music。未返回套餐到期日时请在产品内核对。',
     async readAccountInfo(ctx, { profileId, session }) {
       const token = await ensureFreshToken(ctx, profileId, session, () => {});
       const read = (path) =>
-        httpFetch(ctx, profileId, `${WEB_URL}/__api/billing/${path}`, {
+        httpFetch(ctx, profileId, `${endpoints(ctx).webUrl}/__api/billing/${path}`, {
           headers: {
             Authorization: 'Bearer ' + token,
             Cookie: buildCookieHeader(session.cookies || []),
@@ -392,16 +425,17 @@ export default ({ webProvider, buildCookieHeader }) =>
       const profileId = account?.profileId || '';
       const token = await ensureFreshToken(ctx, profileId, session, () => {});
       if (!token) return [];
+      const { webUrl } = endpoints(ctx);
       const headers = {
         Authorization: 'Bearer ' + token,
         Cookie: buildCookieHeader(session.cookies || []),
-        Origin: WEB_URL,
-        Referer: WEB_URL + '/',
+        Origin: webUrl,
+        Referer: webUrl + '/',
         'User-Agent': USER_AGENT,
       };
       const [modelsRes, subRes] = await Promise.all([
-        httpFetch(ctx, profileId, `${WEB_URL}/__api/models`, { headers, signal: AbortSignal.timeout(8000) }).catch(() => null),
-        httpFetch(ctx, profileId, `${WEB_URL}/__api/billing/subscription`, { headers, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        httpFetch(ctx, profileId, `${webUrl}/__api/models`, { headers, signal: AbortSignal.timeout(8000) }).catch(() => null),
+        httpFetch(ctx, profileId, `${webUrl}/__api/billing/subscription`, { headers, signal: AbortSignal.timeout(8000) }).catch(() => null),
       ]);
       if (!modelsRes?.ok) return [];
       const data = await Promise.resolve(modelsRes.json()).catch(() => null);
@@ -437,11 +471,12 @@ export default ({ webProvider, buildCookieHeader }) =>
       const session = account.session || {};
       const pid = profileId || account.profileId || '';
       let token = await ensureFreshToken(ctx, pid, session, saveSession);
+      const { webUrl } = endpoints(ctx);
       const makeHeaders = (bearer) => ({
         Authorization: 'Bearer ' + bearer,
         Cookie: buildCookieHeader(session.cookies || []),
-        Origin: WEB_URL,
-        Referer: WEB_URL + '/',
+        Origin: webUrl,
+        Referer: webUrl + '/',
         'User-Agent': USER_AGENT,
         'Content-Type': 'application/json',
         Accept: '*/*',
@@ -449,7 +484,7 @@ export default ({ webProvider, buildCookieHeader }) =>
       let headers = makeHeaders(token);
 
       const fetchClips = async (clipIds) => {
-        const cr = await httpFetch(ctx, pid, `${WEB_URL}/__api/clips`, {
+        const cr = await httpFetch(ctx, pid, `${webUrl}/__api/clips`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ clip_ids: clipIds }),
@@ -482,7 +517,7 @@ export default ({ webProvider, buildCookieHeader }) =>
 
       if (task && remote) {
         if (remote.startsWith('clips:')) return fetchClips(JSON.parse(remote.slice(6)));
-        const sr = await httpFetch(ctx, pid, `${WEB_URL}/__api/audio-create-song-status/${encodeURIComponent(remote)}`, {
+        const sr = await httpFetch(ctx, pid, `${webUrl}/__api/audio-create-song-status/${encodeURIComponent(remote)}`, {
           headers,
           signal: AbortSignal.timeout(15000),
         });
@@ -496,7 +531,7 @@ export default ({ webProvider, buildCookieHeader }) =>
         return { status: 200, state: 'processing', remote, body: { status: 'processing' } };
       }
 
-      const cfg = ctx.store?.read?.('plugin-config/flowmusic') || {};
+      const cfg = pluginConfig(ctx);
       const instrumental = body?.instrumental ?? cfg.defaultInstrumental ?? false;
       const prompt = buildMusicPrompt(body, instrumental);
       if (!prompt) return { status: 400, body: { error: '请提供音乐提示词' } };
@@ -513,7 +548,7 @@ export default ({ webProvider, buildCookieHeader }) =>
         mode: spec.mode,
       });
 
-      let convResp = await httpFetch(ctx, pid, `${WEB_URL}/__api/conversation`, {
+      let convResp = await httpFetch(ctx, pid, `${webUrl}/__api/conversation`, {
         method: 'POST',
         headers,
         body: convPayload,
@@ -524,7 +559,7 @@ export default ({ webProvider, buildCookieHeader }) =>
         if (refreshed && refreshed !== token) {
           token = refreshed;
           headers = makeHeaders(token);
-          convResp = await httpFetch(ctx, pid, `${WEB_URL}/__api/conversation`, {
+          convResp = await httpFetch(ctx, pid, `${webUrl}/__api/conversation`, {
             method: 'POST',
             headers,
             body: convPayload,
@@ -556,7 +591,7 @@ export default ({ webProvider, buildCookieHeader }) =>
 
       let sseError = '';
       if (jobId && ids.opIds.size === 0 && ids.clipIds.size === 0) {
-        const sseUrl = `${WEB_URL}/__api/messages/${encodeURIComponent(jobId)}/stream?last_id=0&tool_progress=true`;
+        const sseUrl = `${webUrl}/__api/messages/${encodeURIComponent(jobId)}/stream?last_id=0&tool_progress=true`;
         const sseHeaders = { ...headers, Accept: 'text/event-stream' };
         const parseSseLine = (line, state) => {
           const clean = line.endsWith('\r') ? line.slice(0, -1) : line;
