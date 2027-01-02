@@ -1,3 +1,5 @@
+import { currentGoogleIdentity } from './google-web.mjs';
+
 /**
  * Flow Music (Lyria) 纯 Node 原生插件（对照 genz27/FlowMusic2API 1:1 协议还原）。
  *
@@ -374,7 +376,7 @@ export default ({ webProvider, buildCookieHeader }) =>
   webProvider({
     id: 'flowmusic',
     webUrl: DEFAULT_WEB_URL,
-    googleIdentity: true,
+    pageIdentity: currentGoogleIdentity,
     accountInfoNote: '订阅信息来自 Flow Music。未返回套餐到期日时请在产品内核对。',
     async readAccountInfo(ctx, { profileId, session }) {
       const token = await ensureFreshToken(ctx, profileId, session, () => {});

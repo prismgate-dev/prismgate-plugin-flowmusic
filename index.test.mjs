@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -5,8 +6,7 @@ import plugin from './index.mjs';
 
 const spec = plugin({ webProvider: options => options });
 
-test('启用 SDK 脱敏身份读取，保留 Supabase 会话', async () => {
-  assert.equal(spec.googleIdentity, true);
+test('保留 Supabase 会话', async () => {
   const data = { access_token: 'mock', user: { email: 'test@example.invalid' } };
   const cookies = [{ name: 'sb-mock-auth-token', value: 'base64-' + Buffer.from(JSON.stringify(data)).toString('base64url') }];
   const { session } = await spec.extractSession({}, { cookies });
@@ -81,4 +81,26 @@ test('纯音乐配置实际写入生成提示词，显式 false 保留歌词', a
     assert.equal(prompt.includes('instrumental music only, without vocals'), expected);
     assert.equal(prompt.includes('mock lyrics'), !expected);
   }
+});
+
+test('页面身份回调可独立运行，仅返回同源且唯一的账号', () => {
+  const { pageIdentity } = plugin({ webProvider: options => options });
+  assert.equal(typeof pageIdentity, 'function');
+  const origin = 'https://example.invalid';
+  const page = {
+    location: { origin },
+    window: { WIZ_global_data: { oPEP7c: 'Alice@example.invalid' } },
+    document: { querySelectorAll: () => [] }
+  };
+  const identify = runInNewContext('(' + pageIdentity.toString() + ')', page);
+  assert.equal(identify('https://other.invalid', true), null);
+  assert.equal(identify(origin, () => null, false), 'al•••ce@example.invalid');
+  assert.equal(identify(origin, () => null, true), 'alice@example.invalid');
+  assert.equal(identify(origin, false), 'al•••ce@example.invalid');
+  assert.equal(identify(origin, true), 'alice@example.invalid');
+  page.document.querySelectorAll = () => [{
+    getClientRects: () => [{}], closest: () => null,
+    getAttribute: () => 'other@example.invalid'
+  }];
+  assert.equal(identify(origin, true), null);
 });

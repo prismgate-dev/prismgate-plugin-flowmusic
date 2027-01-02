@@ -1,6 +1,6 @@
 {
   "name": "@prismgate/plugin-flowmusic",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "license": "MIT",
   "private": true,
   "scripts": {
@@ -11,6 +11,7 @@
     "README.md",
     "CHANGELOG.md",
     "icon.svg",
+    "google-web.mjs",
     "index.mjs"
   ],
   "prismGate": {
